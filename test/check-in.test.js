@@ -130,17 +130,23 @@ describe('a check-in', () => {
 })
 
 describe('the page\'s check-in, when an answer gets lost', () => {
-  it('sends the same time again, so the card counts once', async () => {
+  it.each([
+    ['never arrives', () => { throw new TypeError('Failed to fetch') }],
+    ['is cut off', async res => new Response((await res.text()).slice(0, 20))],
+    ['is empty', () => new Response('')],
+    ['is a proxy\'s page', () => new Response('<!doctype html><title>Sign in</title>')],
+    ['is a 429', () => Response.json({ error: 'Send the code again.' }, { status: 429 })],
+    ['is a 502', () => Response.json({ error: 'Send the code again.' }, { status: 502 })],
+  ])('%s: sends the same time again, so the card counts once', async (_, lose) => {
     const mock = await mockApi()
     const a = browser(await startApp(envFor(mock)))
     await a.call('/api/collection')
 
-    // The server records the first check-in, and its answer never reaches the page.
+    // The server records the first check-in, and its whole answer never reaches the page.
     let lost = true
     vi.stubGlobal('fetch', async (path, options) => {
       const res = await a.call(path, options)
-      if (lost) throw new TypeError('Failed to fetch')
-      return res
+      return lost ? lose(res) : res
     })
     await expect(checkIn('bell')).rejects.toThrow('Send the code again')
     lost = false
