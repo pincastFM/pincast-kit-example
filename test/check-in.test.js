@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { createServer } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from 'vue'
 import { CODES, checkInRoute, recordCheckIn } from '../server/check-in.js'
 import { set } from '../server/collection.js'
 import { actorId } from '../server/guest.js'
 import { collectionRoute } from '../server/route.js'
+import App from '../src/App.vue'
 import { checkIn } from '../src/check-in.js'
 import { MOCK_KEY, startMockApi } from './mock-api.js'
 
@@ -168,5 +170,36 @@ describe('the page\'s check-in, when an answer gets lost', () => {
     await new Promise(resolve => setTimeout(resolve, 5))
     await checkIn('BELL')
     expect(times[1]).not.toBe(times[0])
+  })
+})
+
+describe('the page, when a code is sent before it has the cards', () => {
+  it.each([
+    ['is still on its way', () => new Promise(resolve => setTimeout(resolve, 50))],
+    ['failed', () => { throw new TypeError('Failed to fetch') }],
+  ])('the first load %s: waits for a load, which makes the guest, then collects', async (_, first) => {
+    const mock = await mockApi()
+    const a = browser(await startApp(envFor(mock)))
+    let loads = 0
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('fetch', async (path, options) => {
+      if (path === '/api/collection' && ++loads === 1) await first()
+      return a.call(path, options)
+    })
+
+    const page = document.createElement('div')
+    const app = createApp(App)
+    app.mount(page)
+    open.push({ close: () => app.unmount() })
+    const code = page.querySelector('#code')
+    code.value = 'bell'
+    code.dispatchEvent(new Event('input'))
+    page.querySelector('form').dispatchEvent(new Event('submit'))
+
+    const said = page.querySelector('.lantern-check-in [role="status"]')
+    await vi.waitFor(() => expect(said.textContent).not.toBe(''))
+    expect(said.textContent).toBe('You collected Bell Yard.')
+    expect(mock.calls.map(c => c.method), 'the collect, then a load that shows it').toEqual(['POST', 'GET'])
+    expect(await a.held()).toEqual(['Bell Yard'])
   })
 })
